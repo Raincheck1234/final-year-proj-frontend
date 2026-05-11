@@ -29,7 +29,9 @@
 
               <el-table-column label="Deadline" width="110">
                 <template #default="scope">
-                  <span :class="{ 'text-danger': scope.row.isOverdue && !scope.row.hasSubmitted }">
+                  <!-- 同样改用 isExpired 判断 -->
+                  <span
+                    :class="{ 'text-danger': isExpired(scope.row.deadline) && !scope.row.hasSubmitted && scope.row.needFile }">
                     {{ scope.row.deadline }}
                   </span>
                 </template>
@@ -37,8 +39,16 @@
 
               <el-table-column label="Status" width="100" align="center">
                 <template #default="scope">
+                  <!-- 这里加个变量定义更清晰 -->
                   <el-tag :type="getBenchmarkStatusTag(scope.row)" effect="dark">
-                    {{ scope.row.hasSubmitted ? 'Submitted' : (scope.row.isOverdue ? 'Overdue' : 'Pending') }}
+                    <template v-if="scope.row.needFile">
+                      {{ scope.row.hasSubmitted ? 'Submitted' : (isExpired(scope.row.deadline) ? 'Overdue' : 'Pending')
+                      }}
+                    </template>
+                    <template v-else>
+                      <!-- 无需交文件逻辑 -->
+                      {{ isExpired(scope.row.deadline) ? 'Pass' : 'Pending' }}
+                    </template>
                   </el-tag>
                 </template>
               </el-table-column>
@@ -51,7 +61,16 @@
                     </el-link>
                     <div class="submit-time">{{ formatDate(scope.row.submitTime) }}</div>
                   </div>
-                  <span v-else class="text-placeholder">No submission</span>
+                  <div v-else>
+                    <!-- 如果不需要交文件且已过期 -->
+                    <span v-if="!scope.row.needFile && scope.row.isOverdue" class="text-pass">
+                      Event Completed
+                    </span>
+                    <!-- 如果需要交文件但没交 -->
+                    <span v-else class="text-placeholder">
+                      {{ scope.row.needFile ? 'No submission' : 'Not required' }}
+                    </span>
+                  </div>
                 </template>
               </el-table-column>
 
@@ -101,13 +120,25 @@
       </el-tabs>
     </div>
 
-    <el-dialog v-model="commentDialogVisible" title="Benchmark Feedback" width="500px" destroy-on-close>
+    <el-dialog v-model="commentDialogVisible" title="Benchmark Feedback" width="550px" destroy-on-close>
       <div v-if="selectedStage" class="dialog-info">
-        <p><strong>Stage:</strong> {{ selectedStage.stageIndex }}</p>
-        <p><strong>Title:</strong> {{ selectedStage.title }}</p>
+        <p><strong>Stage {{ selectedStage.stageIndex }}:</strong> {{ selectedStage.title }}</p>
       </div>
-      <el-input v-model="commentForm.supervisorComment" type="textarea" :rows="5"
-        placeholder="Enter your feedback or requirements for this benchmark..." />
+
+      <!-- --- 新增：快捷评语区域 --- -->
+      <div class="template-container">
+        <div class="template-label">Quick Templates:</div>
+        <div class="template-tags">
+          <el-tag v-for="item in FEEDBACK_TEMPLATES" :key="item.label" class="feedback-tag" effect="plain" round
+            @click="appendTemplate(item.text)">
+            {{ item.label }}
+          </el-tag>
+        </div>
+      </div>
+
+      <el-input v-model="commentForm.supervisorComment" type="textarea" :rows="6"
+        placeholder="Enter your feedback here..." />
+
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="commentDialogVisible = false">Cancel</el-button>
@@ -125,6 +156,7 @@ import { ref, onMounted } from 'vue'
 import { Link, Edit, Refresh, TrendCharts, Document } from '@element-plus/icons-vue'
 import request from '../../../api/request'
 import { ElMessage } from 'element-plus'
+import dayjs from 'dayjs' // 确保已经安装，没有就执行 npm install dayjs
 
 const props = defineProps<{ project: any }>()
 const activeTab = ref('benchmarks')
@@ -146,10 +178,23 @@ const formatDate = (dateStr: any) => {
   return new Date(dateStr).toLocaleString()
 }
 
+// 判断是否过期的辅助函数
+const isExpired = (deadline: string) => {
+  return deadline ? dayjs(deadline).isBefore(dayjs(), 'day') : false
+}
+
+// 修改标签颜色函数
 const getBenchmarkStatusTag = (item: any) => {
-  if (item.hasSubmitted) return 'success'
-  if (item.isOverdue) return 'danger'
-  return 'info'
+  const overdue = isExpired(item.deadline) // 前端实时计算过期
+
+  if (item.needFile) {
+    if (item.hasSubmitted) return 'success'
+    if (overdue) return 'danger'
+    return 'info'
+  } else {
+    // 无需交文件：过期了就是绿色(Pass)，没过期是灰色(Pending)
+    return overdue ? 'success' : 'info'
+  }
 }
 
 // 获取版本日志：增加空值校验
@@ -214,6 +259,26 @@ const submitComment = async () => {
     ElMessage.error('Failed to save feedback')
   } finally {
     commentSubmitting.value = false
+  }
+}
+
+// 预设的快捷评语
+const FEEDBACK_TEMPLATES = [
+  { label: '✅ Approved', text: 'Well done. The submission meets all requirements. Proceed to the next stage.' },
+  { label: '📚 Lit Review', text: 'Good progress, but please expand your literature review with more recent academic sources.' },
+  { label: '📊 Gantt Chart', text: 'Please ensure your Gantt chart is updated to reflect the current project timeline.' },
+  { label: '💻 Code Quality', text: 'The implementation is solid. Please ensure you add enough comments to your source code.' },
+  { label: '📝 Formatting', text: 'Please check the report formatting and ensure all citations follow the required style (IEEE/Harvard).' },
+  { label: '⚠️ Revise', text: 'Some sections need more detail. Please revise based on our last meeting and re-upload.' }
+]
+
+// 快捷追加评语的方法
+const appendTemplate = (text: string) => {
+  if (commentForm.value.supervisorComment) {
+    // 如果已有内容，换行追加
+    commentForm.value.supervisorComment += '\n' + text;
+  } else {
+    commentForm.value.supervisorComment = text;
   }
 }
 
